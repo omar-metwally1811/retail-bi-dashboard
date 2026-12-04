@@ -1,0 +1,5 @@
+data/raw/
+data/model/
+__pycache__/
+.pytest_cache/
+.DS_Store

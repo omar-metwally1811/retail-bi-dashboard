@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retail Sales Dashboard · Online Retail II</title>
+<script src="assets/plotly.min.js"></script>
+<style>
+  :root { --bg:#0f1420; --card:#171e2e; --line:#26304a; --text:#e6e9f2; --muted:#94a0b8; --accent:#5b8def; --good:#3fb68b; --bad:#e5636b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { padding:20px 24px 8px; display:flex; flex-wrap:wrap; gap:12px 24px; align-items:flex-end; justify-content:space-between; }
+  h1 { margin:0; font-size:22px; font-weight:650; }
+  .sub { color:var(--muted); font-size:13px; margin-top:2px; }
+  .filters { display:flex; gap:10px; flex-wrap:wrap; }
+  label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  select { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:14px; min-width:150px; }
+  main { padding:8px 24px 32px; display:grid; gap:14px; grid-template-columns:repeat(12, 1fr); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; min-width:0; }
+  .kpi { grid-column:span 12; display:grid; grid-template-columns:repeat(5, 1fr); gap:14px; padding:0; background:none; border:none; }
+  .kpi .card { padding:14px 16px; }
+  .kpi .v { font-size:24px; font-weight:650; margin-top:4px; }
+  .kpi .l { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .w12 { grid-column:span 12; } .w8 { grid-column:span 8; } .w6 { grid-column:span 6; } .w4 { grid-column:span 4; }
+  .card h2 { margin:0 0 4px; font-size:14px; font-weight:600; }
+  .card p.note { margin:0 0 6px; color:var(--muted); font-size:12px; }
+  .chart { width:100%; height:320px; }
+  footer { color:var(--muted); font-size:12px; padding:0 24px 24px; }
+  footer a { color:var(--accent); }
+  @media (max-width: 1000px) { .w8,.w6,.w4 { grid-column:span 12; } .kpi { grid-template-columns:repeat(2, 1fr); } }
+  @media (max-width: 520px) { header, main, footer { padding-left:12px; padding-right:12px; } .kpi .v { font-size:20px; } .chart { height:280px; } select { min-width:0; width:100%; } .filters { width:100%; } .filters label { flex:1; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Retail Sales Dashboard</h1>
+    <div class="sub" id="period"></div>
+  </div>
+  <div class="filters">
+    <label>Market <select id="scope"></select></label>
+    <label>Year <select id="year"></select></label>
+  </div>
+</header>
+<main>
+  <section class="kpi" id="kpis"></section>
+  <section class="card w12"><h2>Monthly net revenue &amp; orders</h2><p class="note">Revenue after cancellations. Dec 2011 is a partial month.</p><div id="trend" class="chart"></div></section>
+  <section class="card w6"><h2>Top 10 products by revenue</h2><div id="products" class="chart"></div></section>
+  <section class="card w6"><h2>Revenue by country</h2><p class="note">Top 12 markets in the current selection</p><div id="countries" class="chart"></div></section>
+  <section class="card w6"><h2>Customer segments (RFM)</h2><p class="note">Recency &amp; frequency quintiles. Bars = customers, labels = share of revenue</p><div id="rfm" class="chart"></div></section>
+  <section class="card w6"><h2>When do customers buy?</h2><p class="note">Revenue by weekday and hour (UK time)</p><div id="heat" class="chart"></div></section>
+  <section class="card w12"><h2>Cohort retention</h2><p class="note">% of customers from each first-purchase month who buy again N months later (all markets)</p><div id="cohort" class="chart" style="height:420px"></div></section>
+</main>
+<footer>Data: <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">UCI Online Retail II</a> — 1,021,255 cleaned transactions from a UK online gift retailer. Built with Python (pandas, Parquet star schema) and Plotly. <a href="https://github.com/omar-metwally1811/retail-bi-dashboard">Source code</a></footer>
+<script>
+const DATA = /*__DATA__*/null;
+const C = { text:'#e6e9f2', muted:'#94a0b8', grid:'#26304a', accent:'#5b8def', accent2:'#f0a35e', good:'#3fb68b' };
+const base = () => ({ paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{color:C.text, size:12},
+  margin:{l:50,r:16,t:10,b:40}, xaxis:{gridcolor:C.grid, zeroline:false}, yaxis:{gridcolor:C.grid, zeroline:false},
+  legend:{orientation:'h', y:1.12, x:0}, hoverlabel:{bgcolor:'#0f1420'} });
+const cfg = { displayModeBar:false, responsive:true };
+const money = v => v >= 1e6 ? '£' + (v/1e6).toFixed(2) + 'M' : v >= 1e3 ? '£' + (v/1e3).toFixed(1) + 'k' : '£' + v.toFixed(0);
+const short = s => s.length > 28 ? s.slice(0, 26) + '…' : s;
+
+const scopeSel = document.getElementById('scope'), yearSel = document.getElementById('year');
+DATA.scopes.forEach(s => scopeSel.add(new Option(s, s)));
+DATA.years.forEach(y => yearSel.add(new Option(y === 'All' ? 'All years' : y, y)));
+document.getElementById('period').textContent = `Online Retail II · ${DATA.period[0]} to ${DATA.period[1]}`;
+
+function render() {
+  const v = DATA.views[scopeSel.value + '|' + yearSel.value], k = v.kpis;
+  document.getElementById('kpis').innerHTML = [
+    ['Net revenue', money(k.net_revenue)], ['Orders', k.orders.toLocaleString()],
+    ['Customers', k.customers.toLocaleString()], ['Avg order value', money(k.avg_order_value)],
+    ['Cancellation rate', (k.cancellation_rate * 100).toFixed(1) + '%'],
+  ].map(([l, val]) => `<div class="card"><div class="l">${l}</div><div class="v">${val}</div></div>`).join('');
+
+  const m = v.monthly;
+  Plotly.react('trend', [
+    { x:m.month, y:m.revenue, type:'bar', name:'Net revenue', marker:{color:C.accent}, hovertemplate:'%{x}<br>£%{y:,.0f}<extra></extra>' },
+    { x:m.month, y:m.orders, type:'scatter', mode:'lines+markers', name:'Orders', yaxis:'y2', line:{color:C.accent2, width:2} },
+  ], { ...base(), yaxis:{gridcolor:C.grid, tickprefix:'£'}, yaxis2:{overlaying:'y', side:'right', showgrid:false}, margin:{l:60,r:50,t:10,b:40} }, cfg);
+
+  const p = v.top_products;
+  Plotly.react('products', [{ y:p.product.map(short), x:p.revenue, type:'bar', orientation:'h', marker:{color:C.good},
+    customdata:p.product, hovertemplate:'%{customdata}<br>£%{x:,.0f}<extra></extra>' }],
+    { ...base(), margin:{l:10,r:16,t:10,b:40}, yaxis:{automargin:true}, xaxis:{gridcolor:C.grid, tickprefix:'£'} }, cfg);
+
+  const c = v.countries, n = Math.min(12, c.country.length);
+  Plotly.react('countries', [{ x:c.country.slice(0, n), y:c.revenue.slice(0, n), type:'bar', marker:{color:C.accent},
+    hovertemplate:'%{x}<br>£%{y:,.0f}<extra></extra>' }], { ...base(), margin:{l:60,r:16,t:10,b:10}, yaxis:{gridcolor:C.grid, tickprefix:'£', type: n > 1 ? 'log' : 'linear', dtick: n > 1 ? 1 : undefined}, xaxis:{tickangle:-35, automargin:true} }, cfg);
+
+  const r = v.rfm, tot = r.revenue.reduce((a, b) => a + b, 0) || 1;
+  Plotly.react('rfm', [{ x:r.segment, y:r.customers, type:'bar', marker:{color:r.segment.map((s, i) => ['#3fb68b','#56c596','#7fd1ae','#9ad8f0','#f0c75e','#f0a35e','#e5636b','#8a93a6'][i])},
+    text:r.revenue.map(x => (100 * x / tot).toFixed(0) + '%'), textposition:'outside', hovertemplate:'%{x}<br>%{y} customers<extra></extra>' }],
+    { ...base(), margin:{l:50,r:16,t:20,b:10}, xaxis:{tickangle:-25, automargin:true}, yaxis:{gridcolor:C.grid, title:'customers'} }, cfg);
+
+  const h = v.weekday_hour;
+  Plotly.react('heat', [{ z:h.z, x:h.hours.map(x => x + ':00'), y:h.days, type:'heatmap', colorscale:[[0,'#171e2e'],[0.5,'#3a5fb0'],[1,'#a9c4ff']],
+    hovertemplate:'%{y} %{x}<br>£%{z:,.0f}<extra></extra>', showscale:false }], { ...base(), margin:{l:80,r:10,t:10,b:40}, yaxis:{autorange:'reversed'} }, cfg);
+}
+
+const co = DATA.cohorts;
+Plotly.newPlot('cohort', [{ z:co.z.map(row => row.slice(1)), x:co.age.slice(1).map(a => 'M+' + a), y:co.cohort, type:'heatmap',
+  colorscale:[[0,'#171e2e'],[1,'#5b8def']], text:co.z.map(row => row.slice(1).map(x => x.toFixed(0) + '%')), texttemplate:'%{text}',
+  hovertemplate:'cohort %{y}, %{x}: %{z:.1f}%<extra></extra>', showscale:false }],
+  { ...base(), margin:{l:70,r:10,t:10,b:40}, yaxis:{autorange:'reversed', type:'category'} }, cfg);
+
+scopeSel.onchange = yearSel.onchange = render;
+render();
+</script>
+</body>
+</html>
